@@ -1,34 +1,20 @@
 let s:save_cpo = &cpoptions
 set cpoptions&vim
 
-" マークファイル
-if has('unix') || has('macunix')
-	let s:markfile = expand('~/.vimmarks')
-else
-	let s:markfile = expand('~/_vimmarks')
-endif
-
-" マークウィンドウID記憶用
-let s:MarkWinid = -1
 " ウィンドウの横幅
-let s:mars_winsize = float2nr(&columns * 2 / 3)
+let s:popupmarks_win_width = float2nr(&columns * 2 / 3)
 
 "---------------------------------------------------------------
-" マークウィンドウのウィンドウ番号とIDを返却する
+" get_popupmarks_winnr
 "---------------------------------------------------------------
-function! s:GetMarkWindow() abort
-	let winnr = win_id2win(s:MarkWinid)
-	if winnr == 0
-		let s:MarkWinid = -1
-		return [-1, -1]
-	endif
-	return [winnr, s:MarkWinid]
+function! s:get_popupmarks_winnr() abort
+	return bufwinnr("-popupmarks-")
 endfunction
 
 "---------------------------------------------------------------
 " ファイル名と行番号から一番近いマークの番号を返す（ない場合は0を返却）
 "---------------------------------------------------------------
-function! s:GetMarkIndex(file, lnum) abort
+function! s:set_cursor(file, lnum) abort
 	let closest_index = -1
 	let closest_diff = -1
 
@@ -43,21 +29,31 @@ function! s:GetMarkIndex(file, lnum) abort
 			let closest_index = i
 		endif
 	endfor
-	return closest_index
+
+	if closest_index != -1
+		call s:update_cursor(closest_index)
+	endif
 endfunction
 
 "---------------------------------------------------------------
 " 選択行のマークを返す
 "---------------------------------------------------------------
-function! s:GetSelectMark() abort
-	let i = (line('.') - 1) / 4
+function! s:get_select_mark() abort
+	let i = (line('.') - 1 - 3) / 4
 	return [i, s:Marks[i]]
+endfunction
+
+"---------------------------------------------------------------
+" get_markfile_dir
+"---------------------------------------------------------------
+function! s:get_markfile_dir() abort
+	return $HOME . "/vimplugins/_data/popupmarks/"
 endfunction
 
 "---------------------------------------------------------------
 " マークの読み込み
 "---------------------------------------------------------------
-function! s:LoadMarks() abort
+function! s:load_marks() abort
 	if !filereadable(s:markfile)
 		return []
 	endif
@@ -78,7 +74,7 @@ endfunction
 "---------------------------------------------------------------
 " マークの保存
 "---------------------------------------------------------------
-function! s:SaveMarkFile() abort
+function! s:save_markfile() abort
 	let lines = []
 
 	" 連想配列の各要素をタブ区切りのレコード形式に変換する
@@ -91,11 +87,33 @@ function! s:SaveMarkFile() abort
 endfunction
 
 "---------------------------------------------------------------
+" 名前を付けて保存
+"---------------------------------------------------------------
+function! s:save_as_markfile() abort
+	execute "lcd " . s:get_markfile_dir()
+	let name = input("Input markfile name: ", "", "file")
+	execute "lcd -"
+	if empty(name)
+		redraw | echo "Cancelled."
+		return
+	endif
+
+	let s:markfile = s:get_markfile_dir() . name
+	call s:save_markfile()
+
+	setlocal modifiable
+	call setline(1, name)
+	setlocal nomodifiable
+endfunction
+
+"---------------------------------------------------------------
 " バッファ表示形式に変換
 "---------------------------------------------------------------
-function! s:BuildLinesForBuffer() abort
+function! s:build_lines_for_buffer() abort
 	let lines = []
 	let prefix = "   "
+
+	echom "aa"
 	for i in range(len(s:Marks) - 1, 0, -1)
 		let m = s:Marks[i]
 
@@ -116,7 +134,7 @@ function! s:BuildLinesForBuffer() abort
 
 		call insert(lines, prefix[:-4] . "+- " . fnamemodify(m.file, ":t") . ' (' . m.file . ')', 0)
 		call insert(lines, prefix . m.func, 1)
-		call insert(lines, prefix . printf("%-4s  %s", m.lnum, m.text), 2)
+		call insert(lines, prefix . printf("[%d] %s", m.lnum, m.text), 2)
 		call insert(lines, old_prefix . "", 3)
 
 		" 階層ツリー
@@ -131,52 +149,58 @@ function! s:BuildLinesForBuffer() abort
 		let prefix = head . '|' . tail
 	endfor
 
+	call insert(lines, "", 0)
+	call insert(lines, "<CR>: jump  <c-h/l>: depth  <c-j/k>: up/down  rm:remove  sa: save as  <leader-l>: change markfile  q:exit", 0)
+	call insert(lines, fnamemodify(s:markfile, ":t"), 0)
+
 	return lines
 endfunction
 
 "---------------------------------------------------------------
-" 表示の更新
+" update_text
 "---------------------------------------------------------------
-function! s:UpdateText() abort
-	let old_lnum = line('$')
-
-	" 更新
+function! s:update_text() abort
 	setlocal modifiable
 	silent! call deletebufline('%', 1, '$')
-	silent! call setbufline('%', 1,  s:BuildLinesForBuffer())
+	silent! call setbufline('%', 1,  s:build_lines_for_buffer())
 	setlocal nomodifiable
-
-	" ハイライト
-	if old_lnum != line('$')
-		call s:SetHighLightForBuffer()
-	endif
 endfunction
 
 "---------------------------------------------------------------
-" 行番号から次のカーソル位置を設定する
+" update_cursor
 "---------------------------------------------------------------
-function! s:UpdateCursor(index) abort
-	let lnum = a:index * 4 + 1
+function! s:update_cursor(index) abort
+	let lnum = a:index * 4 + 1 + 3
 	call execute('call cursor(' . lnum . ', 1)')
-	if &lines - 10 - 2 < lnum
+	if &lines - 1 - 3 < lnum
 	 	call execute('normal! jjkk')
 	endif
 endfunction
 
-function! s:UpdateCursorByLnum(direction) abort
-	" 行番号からマーク番号に変換
-	let index = line('.') / 4
+"---------------------------------------------------------------
+" update_cursor_by_lnum
+" 行番号から次のカーソル位置を設定する
+"---------------------------------------------------------------
+function! s:update_cursor_by_lnum(direction) abort
+	let lnum = line('.')
 
-	" 次のカーソル位置を設定
-	let index += a:direction
-	let index = empty(s:Marks) ? 0 : min([max([0, index]), len(s:Marks) - 1])
-	call s:UpdateCursor(index)
+	if lnum <= 4 && a:direction == -1
+	 	call execute('normal! k')
+
+	elseif lnum <= 3 && a:direction == 1
+	 	call execute('normal! j')
+
+	else 
+		let index = ((line('.') - 3) / 4) + a:direction
+		let index = empty(s:Marks) ? 0 : min([max([0, index]), len(s:Marks) - 1])
+		call s:update_cursor(index)
+	endif
 endfunction
 
 "---------------------------------------------------------------
 " マークの追加
 "---------------------------------------------------------------
-function! s:AddMark() abort
+function! s:add_mark() abort
 	execute 'wincmd p'
 
 	let text = substitute(getline('.'), '\t', ' ', 'g')
@@ -199,37 +223,37 @@ function! s:AddMark() abort
 	call add(s:Marks, m)
 
 	" マークファイルを保存
-	call s:SaveMarkFile()
+	call s:save_markfile()
 
 	" 表示とカーソルを更新
-	call s:UpdateText()
-	call s:UpdateCursor(len(s:Marks) - 1)
+	call s:update_text()
+	call s:update_cursor(len(s:Marks) - 1)
 endfunction
 
 "---------------------------------------------------------------
 " マークの削除
 "---------------------------------------------------------------
-function! s:DeleteMark() abort
+function! s:remove_mark() abort
 	" 選択行のマークを取得
-	let [i, m]= s:GetSelectMark()
+	let [i, m]= s:get_select_mark()
 
 	" 選択マークを削除
 	call remove(s:Marks, i)
 
 	" マークを保存
-	call s:SaveMarkFile()
+	call s:save_markfile()
 
 	" 表示とカーソルを更新
-	call s:UpdateText()
-	call s:UpdateCursor(max([0, i - 1]))
+	call s:update_text()
+	call s:update_cursor(max([0, i - 1]))
 endfunction
 
 "---------------------------------------------------------------
 " マークの編集
 "---------------------------------------------------------------
-function! s:EditMark() abort
+function! s:edit_mark() abort
 	" 選択行のマークを取得
-	let [i, m]= s:GetSelectMark()
+	let [i, m]= s:get_select_mark()
 
 	" 新しい名前を入力
 	let m.func = input('Function name: ', m.func)
@@ -242,19 +266,19 @@ function! s:EditMark() abort
 	let s:Marks[i] = m
 
 	" マークを保存
-	call s:SaveMarkFile()
+	call s:save_markfile()
 
 	" 表示とカーソルを更新
-	call s:UpdateText()
-	call s:UpdateCursor(i)
+	call s:update_text()
+	call s:update_cursor(i)
 endfunction
 
 "---------------------------------------------------------------
 " マークの移動
 "---------------------------------------------------------------
-function! s:Move(direction) abort
+function! s:move_mark(direction) abort
 	" 選択行のマークを取得
-	let [i, m]= s:GetSelectMark()
+	let [i, m]= s:get_select_mark()
 
 	" 選択マークを一旦リストから外して、新しい場所に登録し直す
 	let _ = remove(s:Marks, i)
@@ -262,38 +286,42 @@ function! s:Move(direction) abort
 	call insert(s:Marks, m, i)
 
 	" マークを保存
-	call s:SaveMarkFile()
+	call s:save_markfile()
 
 	" 表示とカーソルを更新
-	call s:UpdateText()
-	call s:UpdateCursor(i)
+	call s:update_text()
+	call s:update_cursor(i)
 endfunction
 
 "---------------------------------------------------------------
 " インデントの指定
 "---------------------------------------------------------------
-function! s:Depth(depth) abort
+function! s:depth_mark(depth) abort
 	" 選択行のマークを取得
-	let [i, m]= s:GetSelectMark()
+	let [i, m]= s:get_select_mark()
 
 	" 深さを増減
 	let n = m.depth + a:depth
 	let m.depth = n < 0 ? 0 : n
 
 	" マークを保存
-	call s:SaveMarkFile()
+	call s:save_markfile()
 
 	" 表示とカーソルを更新
-	call s:UpdateText()
-	call s:UpdateCursor(i)
+	call s:update_text()
+	call s:update_cursor(i)
 endfunction
 
 "---------------------------------------------------------------
 " ジャンプ
 "---------------------------------------------------------------
-function! s:Jump() abort
+function! s:jump() abort
+	if line('.') <= 3
+		return
+	endif
+
 	" 選択行のマークを取得
-	let [i, m]= s:GetSelectMark()
+	let [i, m]= s:get_select_mark()
 
 	execute "wincmd p"
 
@@ -308,54 +336,46 @@ function! s:Jump() abort
 endfunction
 
 "---------------------------------------------------------------
-" ハイライト設定
-"---------------------------------------------------------------
-function! s:SetHighLightForBuffer()
-	let lnum = line('$')
-
-	" ハイライトを全クリア
-	call clearmatches()
-
-	" 表示要素がない場合は終了
-	if lnum < 3 | return | endif
-
-	" ファイル名(1,5,9,13...行目)をハイライト
-	let list = range(1, lnum, 4)
-	let pattern = join(map(list, {_, v -> '\%' . v . 'l[^\|+-\ ].*'}), '\|')
-	call matchadd('String', pattern, -1)
-
-	" 関数名(2,6,10,14...行目)をハイライト
-	let list = range(2, lnum, 4)
-	let pattern = join(map(list, {_, v -> '\%' . v . 'l[^\|+-\ ].*'}), '\|')
-	call matchadd('Function', pattern, -1)
-
-	" 行番号(3,7,11,15...行目)をハイライト
-	let list = range(3, lnum, 4)
-	let pattern = join(map(list, {_, v -> '\%' . v . 'l\%(^\s*\|\s*\)\@<=\d\+'}), '\|')
-	call matchadd('Number', pattern, -1)
-endfunction
-
-"---------------------------------------------------------------
 " ウィンドウのリサイズ
 "---------------------------------------------------------------
-function! s:ResizeWindow(inout) abort
+function! s:resize_window(inout) abort
 	if a:inout
-		let size = s:mars_winsize
+		let size = s:popupmarks_win_width
 	else
-		let s:mars_winsize = getwininfo(win_getid())[0].width
+		let s:popupmarks_win_width = getwininfo(win_getid())[0].width
 		let size = 40
 	endif
 	execute "vertical resize " . size
 endfunction
 
 "---------------------------------------------------------------
-" バッファでマークを表示
+" マークファイルの切り替え
 "---------------------------------------------------------------
-function! s:OpenBuffer() abort
-	" Open a new window at the bottom
-	let size = float2nr(&columns * 2 / 3)
-	execute 'silent! botright vertical ' . s:mars_winsize . ' split -marks-'
-	execute 'silent vertical resize ' . s:mars_winsize
+function! s:change_markfile() abort
+	let files = readdir(s:get_markfile_dir())
+	for i in range(1, len(files))
+		echo printf("%d. %s", i, files[i - 1])
+	endfor
+
+	let ret = input("Input markfile number: ")
+	if ret <= 0 || ret > len(files)
+		redraw | echo "Cancelled."
+		return
+	endif
+
+	let s:markfile = s:get_markfile_dir() . "/" . files[ret - 1]
+	let s:Marks = s:load_marks()
+
+	call s:update_text()
+	call s:update_cursor(0)
+endfunction
+
+"---------------------------------------------------------------
+" open_popupmarks
+"---------------------------------------------------------------
+function! s:open_popupmarks() abort
+	execute 'silent! botright vertical ' . s:popupmarks_win_width . ' split -popupmarks-'
+	execute 'silent vertical resize ' . s:popupmarks_win_width
 
 	setlocal buftype=nofile
 	setlocal bufhidden=wipe
@@ -367,61 +387,78 @@ function! s:OpenBuffer() abort
 	setlocal filetype=marks
 	setlocal winfixheight winfixwidth
 
-	" 表示
-	call s:UpdateText()
+	return win_getid()
+endfunction
 
-	" set keymap
-	nnoremap <buffer> <silent> q :close<CR>
-	nnoremap <buffer> <silent> j :call <SID>UpdateCursorByLnum(1)<CR>
-	nnoremap <buffer> <silent> k :call <SID>UpdateCursorByLnum(-1)<CR>
-	nnoremap <buffer> <silent> a :call <SID>AddMark()<CR>
-	nnoremap <buffer> <silent> d :call <SID>DeleteMark()<CR>
-	nnoremap <buffer> <silent> e :call <SID>EditMark()<CR>
-	nnoremap <buffer> <silent><c-j> :call <SID>Move(1)<CR>
-	nnoremap <buffer> <silent><c-k> :call <SID>Move(-1)<CR>
-	nnoremap <buffer> <silent><c-l> :call <SID>Depth(1)<CR>
-	nnoremap <buffer> <silent><c-h> :call <SID>Depth(-1)<CR>
-	nnoremap <buffer> <silent> <CR> :call <SID>Jump()<CR>
+"---------------------------------------------------------------
+" set_keymap
+"--------k-------------------------------------------------------
+function! s:set_keymap() abort
+	nnoremap <buffer> <silent> q    :close<CR>
+	nnoremap <buffer> <silent> j    :call <SID>update_cursor_by_lnum(1)<CR>
+	nnoremap <buffer> <silent> k    :call <SID>update_cursor_by_lnum(-1)<CR>
+	nnoremap <buffer> <silent> sa   :call <SID>save_as_markfile()<CR>
+	nnoremap <buffer> <silent> rm   :call <SID>remove_mark()<CR>
+	nnoremap <buffer> <silent> e    :call <SID>edit_mark()<CR>
+	nnoremap <buffer> <silent><c-j> :call <SID>move_mark(1)<CR>
+	nnoremap <buffer> <silent><c-k> :call <SID>move_mark(-1)<CR>
+	nnoremap <buffer> <silent><c-l> :call <SID>depth_mark(1)<CR>
+	nnoremap <buffer> <silent><c-h> :call <SID>depth_mark(-1)<CR>
+	nnoremap <buffer> <silent> <CR> :call <SID>jump()<CR>
+	nnoremap <buffer> <silent><leader>l :call <SID>change_markfile()<CR>
+endfunction
 
-	" フォーカスがポップアップウィンドウにIN/OUTで発火
+"---------------------------------------------------------------
+" set_highlight
+"---------------------------------------------------------------
+function! s:set_highlight() abort
+	syntax match PMMark	'^[a-zA-Z0-9_\.].*'
+	highlight! default link PMMark Title
+
+	syntax match PMHelp	'^<CR>:.*'
+	highlight! default link PMHelp Comment
+
+	syntax match PMFile	'+- \zs.*'
+	highlight! default link PMFile String
+
+	syntax match PMFunction	'  \+\zs[^\[|+ ].*'
+ 	highlight! default link PMFunction Function
+
+	syntax match PMNumber '  \zs\[\d\+\]'
+ 	highlight! default link PMNumber Number
+endfunction
+
+"---------------------------------------------------------------
+" set_autogrp
+"---------------------------------------------------------------
+function! s:set_autogrp() abort
 	augroup PopupMarksInOut
 		autocmd! * <buffer>
-		autocmd WinLeave  <buffer> call <SID>ResizeWindow(0)
-		autocmd WinEnter  <buffer> call <SID>ResizeWindow(1)
+		autocmd WinLeave    <buffer> call <SID>resize_window(0)
+		autocmd WinEnter    <buffer> call <SID>resize_window(1)
+		autocmd CursorMoved <buffer> if line(".") < 4 | call cursor([4, 1]) | endif
 	augroup END
-
-	return win_getid()
 endfunction
 
 "---------------------------------------------------------------
 " マークの表示
 "---------------------------------------------------------------
 function! popupmarks#open() abort
-	let file = expand('%:p')
-	let lnum = line('.')
-
-	let winnum = bufwinnr("-marks-")
-	if winnum != -1
-		" マークしているファイルを既に開いている場合は、そのウィンドウにフォーカスを移動させる
-		execute winnum.'wincmd w'
-		let index = s:GetMarkIndex(file, lnum)
-		if index != -1
-			call s:UpdateCursor(index)
-		endif
-
+	let winnr = s:get_popupmarks_winnr()
+	if winnr!= -1
+		execute winnr.'wincmd w'
 	else
-		" マークを読み込み
-		let s:Marks = s:LoadMarks()
+		let s:markfile = get(s:, "markfile", s:get_markfile_dir() . "popupmarks.txt")
+		let s:Marks = s:load_marks()
 
-		" 表示
-		let s:MarkWinid = s:OpenBuffer()
-
-		" 現在行と一番近いマークにカーソルを移動
-		let index = s:GetMarkIndex(file, lnum)
-		if index == -1 | let index = 0 | endif
-		call s:UpdateCursor(index)
+		call s:open_popupmarks()
+		call s:update_text()
+		call s:set_keymap()
+		call s:set_highlight()
+		call s:set_autogrp()
 	endif
 
+	call s:set_cursor(expand('%:p'), line("."))
 endfunction
 
 "---------------------------------------------------------------
@@ -429,11 +466,12 @@ endfunction
 "---------------------------------------------------------------
 function! popupmarks#edit(arg) abort
 	" マークウィンドウにフォーカスがある状態での実行は無効
-	let [winnr, winid] = s:GetMarkWindow()
-	if winid == win_getid() | return | endif
+	if win_getid(s:get_popupmarks_winnr()) == win_getid()
+		return
+	endif
 
 	" マークを読み込み
-	let s:Marks = s:LoadMarks()
+	let s:Marks = s:load_marks()
 
 	if a:arg ==# "Edit"
 		if empty(s:Marks) | return | endif
@@ -450,7 +488,7 @@ function! popupmarks#edit(arg) abort
 
 		" 選択マークを更新
 		let s:Marks[-1] = m
-		call s:SaveMarkFile()
+		call s:save_markfile()
 		echohl String | echomsg "Edited last mark." | echohl None
 
 	elseif a:arg ==# "Del"
@@ -459,8 +497,8 @@ function! popupmarks#edit(arg) abort
 
 		" 最終マークを削除
 		call remove(s:Marks, -1)
-		call s:SaveMarkFile()
-		echohl String | echomsg "Deleted last mark." | echohl None
+		call s:save_markfile()
+		echohl String | echomsg "Removed last mark." | echohl None
 
 	elseif a:arg ==# "Add"
 		let text = substitute(getline('.'), '\t', ' ', 'g')
@@ -477,16 +515,16 @@ function! popupmarks#edit(arg) abort
 		" 同一箇所のマークが既に登録されている場合は一旦削除してから登録
 		call filter(s:Marks, { idx, val -> val.file !=# m.file || val.lnum !=# m.lnum })
 		call add(s:Marks, m)
-		call s:SaveMarkFile()
-		echohl String | echomsg "Added mark to last." | echohl None
+		call s:save_markfile()
+		echohl String | echomsg printf('Added mark to "%s"', s:markfile) | echohl None
 
 	endif
 
 	" マークバッファを開いている場合は表示更新
-	let [winnr, winid] = s:GetMarkWindow()
+	let winnr = s:get_popupmarks_winnr()
 	if winnr != -1
 		execute winnr.'wincmd w'
-		call s:UpdateText()
+		call s:update_text()
 		execute 'wincmd p'
 	endif
 endfunction
