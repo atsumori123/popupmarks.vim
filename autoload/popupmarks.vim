@@ -51,6 +51,26 @@ function! s:get_markfile_dir() abort
 endfunction
 
 "---------------------------------------------------------------
+" デフォルトのマークファイルを用意
+"---------------------------------------------------------------
+function! s:ensure_default_markfile() abort
+	let dir = s:get_markfile_dir()
+	let markfile = dir . "popupmarks.txt"
+
+	if filereadable(markfile)
+		return
+	endif
+
+	if !isdirectory(dir) && mkdir(dir, "p") != 1 && !isdirectory(dir)
+		throw "popupmarks: Failed to create directory: " . dir
+	endif
+
+	if writefile([], markfile) != 0
+		throw "popupmarks: Failed to create markfile: " . markfile
+	endif
+endfunction
+
+"---------------------------------------------------------------
 " マークの読み込み
 "---------------------------------------------------------------
 function! s:load_marks() abort
@@ -448,6 +468,7 @@ function! popupmarks#open() abort
 	if winnr!= -1
 		execute winnr.'wincmd w'
 	else
+		call s:ensure_default_markfile()
 		let s:markfile = get(s:, "markfile", s:get_markfile_dir() . "popupmarks.txt")
 		let s:Marks = s:load_marks()
 
