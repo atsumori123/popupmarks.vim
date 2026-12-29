@@ -170,7 +170,7 @@ function! s:build_lines_for_buffer() abort
 	endfor
 
 	call insert(lines, "", 0)
-	call insert(lines, "<CR>: jump  <c-h/l>: depth  <c-j/k>: up/down  rm:remove  sa: save as  <leader-l>: change markfile  q:exit", 0)
+	call insert(lines, "<CR>: jump  <c-h/l>: depth  <c-j/k>: up/down  a:add  rm:remove  sa: save as  <leader-l>: change markfile  q:exit", 0)
 	call insert(lines, fnamemodify(s:markfile, ":t"), 0)
 
 	return lines
@@ -420,6 +420,7 @@ function! s:set_keymap() abort
 	nnoremap <buffer> <silent> sa   :call <SID>save_as_markfile()<CR>
 	nnoremap <buffer> <silent> rm   :call <SID>remove_mark()<CR>
 	nnoremap <buffer> <silent> e    :call <SID>edit_mark()<CR>
+	nnoremap <buffer> <silent> a    :call <SID>add_mark()<CR>
 	nnoremap <buffer> <silent><c-j> :call <SID>move_mark(1)<CR>
 	nnoremap <buffer> <silent><c-k> :call <SID>move_mark(-1)<CR>
 	nnoremap <buffer> <silent><c-l> :call <SID>depth_mark(1)<CR>
