@@ -51,13 +51,22 @@ function! s:get_markfile_dir() abort
 endfunction
 
 "---------------------------------------------------------------
-" デフォルトのマークファイルを用意
+" get_markfile_path
 "---------------------------------------------------------------
-function! s:ensure_default_markfile() abort
-	let dir = s:get_markfile_dir()
-	let markfile = dir . "popupmarks.txt"
+function! s:get_markfile_path() abort
+	if !exists("s:markfile")
+		let s:markfile = s:get_markfile_dir() . "popupmarks.txt"
+	endif
+	return s:markfile
+endfunction
 
-	if filereadable(markfile)
+"---------------------------------------------------------------
+" マークファイルを用意
+"---------------------------------------------------------------
+function! s:ensure_markfile(markfile) abort
+	let dir = fnamemodify(a:markfile, ":p:h")
+
+	if filereadable(a:markfile)
 		return
 	endif
 
@@ -65,20 +74,20 @@ function! s:ensure_default_markfile() abort
 		throw "popupmarks: Failed to create directory: " . dir
 	endif
 
-	if writefile([], markfile) != 0
-		throw "popupmarks: Failed to create markfile: " . markfile
+	if writefile([], a:markfile) != 0
+		throw "popupmarks: Failed to create markfile: " . a:markfile
 	endif
 endfunction
 
 "---------------------------------------------------------------
 " マークの読み込み
 "---------------------------------------------------------------
-function! s:load_marks() abort
-	if !filereadable(s:markfile)
-		return []
+function! s:load_marks(markfile) abort
+	if !filereadable(a:markfile)
+		call s:ensure_markfile(a:markfile)
 	endif
 
-	let lines = readfile(s:markfile)
+	let lines = readfile(a:markfile)
 	let marks = []
 	for line in lines
 		" タブで分割して辞書型で登録
@@ -133,7 +142,6 @@ function! s:build_lines_for_buffer() abort
 	let lines = []
 	let prefix = "   "
 
-	echom "aa"
 	for i in range(len(s:Marks) - 1, 0, -1)
 		let m = s:Marks[i]
 
@@ -170,7 +178,7 @@ function! s:build_lines_for_buffer() abort
 	endfor
 
 	call insert(lines, "", 0)
-	call insert(lines, "<CR>: jump  <c-h/l>: depth  <c-j/k>: up/down  a:add  rm:remove  sa: save as  <leader-l>: change markfile  q:exit", 0)
+	call insert(lines, "<CR>: jump  <c-h/l>: depth  <c-j/k>: up/down  rm:remove  sa: save as  <leader-l>: change markfile  q:exit", 0)
 	call insert(lines, fnamemodify(s:markfile, ":t"), 0)
 
 	return lines
@@ -384,7 +392,7 @@ function! s:change_markfile() abort
 	endif
 
 	let s:markfile = s:get_markfile_dir() . "/" . files[ret - 1]
-	let s:Marks = s:load_marks()
+	let s:Marks = s:load_marks(s:markfile)
 
 	call s:update_text()
 	call s:update_cursor(0)
@@ -420,7 +428,6 @@ function! s:set_keymap() abort
 	nnoremap <buffer> <silent> sa   :call <SID>save_as_markfile()<CR>
 	nnoremap <buffer> <silent> rm   :call <SID>remove_mark()<CR>
 	nnoremap <buffer> <silent> e    :call <SID>edit_mark()<CR>
-	nnoremap <buffer> <silent> a    :call <SID>add_mark()<CR>
 	nnoremap <buffer> <silent><c-j> :call <SID>move_mark(1)<CR>
 	nnoremap <buffer> <silent><c-k> :call <SID>move_mark(-1)<CR>
 	nnoremap <buffer> <silent><c-l> :call <SID>depth_mark(1)<CR>
@@ -469,10 +476,8 @@ function! popupmarks#open() abort
 	if winnr!= -1
 		execute winnr.'wincmd w'
 	else
-		call s:ensure_default_markfile()
 		let s:markfile = get(s:, "markfile", s:get_markfile_dir() . "popupmarks.txt")
-		let s:Marks = s:load_marks()
-
+		let s:Marks = s:load_marks(s:get_markfile_path())
 		call s:open_popupmarks()
 		call s:update_text()
 		call s:set_keymap()
@@ -493,7 +498,7 @@ function! popupmarks#edit(arg) abort
 	endif
 
 	" マークを読み込み
-	let s:Marks = s:load_marks()
+	let s:Marks = s:load_marks(s:get_markfile_path())
 
 	if a:arg ==# "Edit"
 		if empty(s:Marks) | return | endif
